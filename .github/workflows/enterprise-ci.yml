@@ -1,0 +1,85 @@
+name: Enterprise Monorepo CI
+
+on:
+  push:
+    branches: ["enterprise/**"]
+  pull_request:
+    branches: ["main", "enterprise/**"]
+
+jobs:
+  verify:
+    name: Lint, Typecheck, Test, Build, and PostgreSQL Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: paradigm_shift_migrator
+          POSTGRES_PASSWORD: ci_migrator_password
+          POSTGRES_DB: paradigm_shift_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm db:generate
+
+      - name: Apply Prisma migrations to test database
+        env:
+          DATABASE_URL: postgresql://paradigm_shift_migrator:ci_migrator_password@127.0.0.1:5432/paradigm_shift_test?schema=public
+        run: pnpm db:migrate:deploy
+
+      - name: Provision least-privilege runtime role for CI
+        env:
+          PGPASSWORD: ci_migrator_password
+        run: |
+          psql -h 127.0.0.1 -U paradigm_shift_migrator -d paradigm_shift_test -v ON_ERROR_STOP=1 -c "
+            CREATE ROLE paradigm_shift_app WITH LOGIN PASSWORD 'ci_app_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+            REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+            GRANT CONNECT ON DATABASE paradigm_shift_test TO paradigm_shift_app;
+            GRANT USAGE ON SCHEMA public TO paradigm_shift_app;
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO paradigm_shift_app;
+            GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO paradigm_shift_app;
+          "
+
+      - name: Write ephemeral test env files
+        run: |
+          echo 'TEST_APP_DATABASE_URL="postgresql://paradigm_shift_app:ci_app_password@127.0.0.1:5432/paradigm_shift_test?schema=public"' > packages/database/.env
+          cat <<'EOF' > apps/api/.env.test
+          NODE_ENV=test
+          API_PORT=4001
+          API_HOST=127.0.0.1
+          API_PREFIX=/api/v1
+          SERVICE_NAME=paradigm-shift-api
+          SERVICE_VERSION=0.1.0
+          DATABASE_URL="postgresql://paradigm_shift_app:ci_app_password@127.0.0.1:5432/paradigm_shift_test?schema=public"
+          CORS_ORIGINS=http://127.0.0.1:5173,http://localhost:5173
+          ENABLE_OPENAPI=true
+          LOG_LEVEL=silent
+          EOF
+
+      - name: Run full monorepo check (lint, typecheck, test, build)
+        run: pnpm check
+
+      - name: Run dependency audit (high/critical)
+        run: pnpm audit --audit-level=high
