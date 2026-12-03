@@ -1,0 +1,7 @@
+{
+  "extends": "@paradigm-shift/tooling/tsconfig/react",
+  "compilerOptions": {
+    "types": ["vite/client"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "test/**/*.tsx"]
+}

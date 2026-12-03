@@ -1,0 +1,32 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Phase 2 foundation metadata table used for platform runtime verification
+/// and non-business system diagnostics.
+model SystemMetadata {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique @db.VarChar(128)
+  value       String   @db.VarChar(512)
+  description String?  @db.VarChar(512)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("system_metadata")
+}
+
+/// Phase 2 migration and schema baseline audit log.
+model MigrationAuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  component  String   @db.VarChar(128)
+  status     String   @db.VarChar(32)
+  details    String?  @db.VarChar(1024)
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  @@index([component, recordedAt])
+  @@map("migration_audit_events")
+}

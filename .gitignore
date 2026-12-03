@@ -15,6 +15,12 @@ coverage/
 # Production
 build/
 dist/
+apps/*/dist/
+packages/*/dist/
+*.tsbuildinfo
+
+# Turborepo
+.turbo/
 
 # Vite
 .vite/
@@ -26,6 +32,14 @@ dist/
 # Environment files
 .env
 .env.*
+!.env.example
+!.env.*.example
+apps/*/.env
+apps/*/.env.*
+!apps/*/.env.example
+packages/*/.env
+packages/*/.env.*
+!packages/*/.env.example
     
 # Logs
 npm-debug.log*
