@@ -1,6 +1,7 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { shouldAllowSeedScript } = require('./utils/startupConfig');
 
 const User = require('./models/User');
 const Task = require('./models/Task');
@@ -14,18 +15,16 @@ const Payslip = require('./models/Payslip');
 const Notification = require('./models/Notification');
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/paradigm_shift';
+const DEMO_COMPANY = 'Paradigm Shift Inc.';
 
 async function seed() {
-  // Try external MongoDB, fall back to in-memory
-  try {
+  if (!shouldAllowSeedScript(process.env)) {
+    throw new Error('Seeding is prohibited in production and requires ALLOW_SEED=true in local development.');
+  }
+
+  if (mongoose.connection.readyState !== 1) {
     await mongoose.connect(MONGODB_URI);
-    console.log('Connected to MongoDB:', MONGODB_URI);
-  } catch (err) {
-    console.log('⚠️  External MongoDB not available. Using in-memory...');
-    const { MongoMemoryServer } = require('mongodb-memory-server');
-    const mongod = await MongoMemoryServer.create();
-    await mongoose.connect(mongod.getUri());
-    console.log('Connected to in-memory MongoDB.');
+    console.log('Connected to MongoDB for explicit dev seed.');
   }
 
   // Clear all collections
@@ -42,31 +41,31 @@ async function seed() {
 
   // ── DEPARTMENTS ──
   const departments = await Department.insertMany([
-    { name: 'Engineering', head: 'Vikram Patel', employeeCount: 4, description: 'Software development and architecture', budget: 2500000, color: '#4F46E5' },
-    { name: 'Design', head: 'Ananya Gupta', employeeCount: 2, description: 'UI/UX design and brand identity', budget: 800000, color: '#EC4899' },
-    { name: 'Human Resources', head: 'Sneha Iyer', employeeCount: 2, description: 'Employee welfare and recruitment', budget: 600000, color: '#10B981' },
-    { name: 'Marketing', head: 'Priya Sharma', employeeCount: 2, description: 'Growth, brand, and digital campaigns', budget: 1200000, color: '#F59E0B' },
-    { name: 'Finance', head: 'Mahin Khan', employeeCount: 1, description: 'Accounts, payroll, and compliance', budget: 500000, color: '#06B6D4' },
-    { name: 'R&D', head: 'Arjun Reddy', employeeCount: 1, description: 'Research and innovation lab', budget: 1000000, color: '#8B5CF6' },
-    { name: 'Sales', head: 'Rohan Kapoor', employeeCount: 1, description: 'Client acquisition and partnerships', budget: 900000, color: '#EF4444' },
-    { name: 'Legal', head: 'Kavita Deshmukh', employeeCount: 1, description: 'Contracts and regulatory compliance', budget: 400000, color: '#64748B' },
+    { name: 'Engineering', head: 'Vikram Patel', employeeCount: 4, description: 'Software development and architecture', budget: 2500000, color: '#4F46E5', companyName: DEMO_COMPANY },
+    { name: 'Design', head: 'Ananya Gupta', employeeCount: 2, description: 'UI/UX design and brand identity', budget: 800000, color: '#EC4899', companyName: DEMO_COMPANY },
+    { name: 'Human Resources', head: 'Sneha Iyer', employeeCount: 2, description: 'Employee welfare and recruitment', budget: 600000, color: '#10B981', companyName: DEMO_COMPANY },
+    { name: 'Marketing', head: 'Priya Sharma', employeeCount: 2, description: 'Growth, brand, and digital campaigns', budget: 1200000, color: '#F59E0B', companyName: DEMO_COMPANY },
+    { name: 'Finance', head: 'Mahin Khan', employeeCount: 1, description: 'Accounts, payroll, and compliance', budget: 500000, color: '#06B6D4', companyName: DEMO_COMPANY },
+    { name: 'R&D', head: 'Arjun Reddy', employeeCount: 1, description: 'Research and innovation lab', budget: 1000000, color: '#8B5CF6', companyName: DEMO_COMPANY },
+    { name: 'Sales', head: 'Rohan Kapoor', employeeCount: 1, description: 'Client acquisition and partnerships', budget: 900000, color: '#EF4444', companyName: DEMO_COMPANY },
+    { name: 'Legal', head: 'Kavita Deshmukh', employeeCount: 1, description: 'Contracts and regulatory compliance', budget: 400000, color: '#64748B', companyName: DEMO_COMPANY },
   ]);
   console.log(`✅ ${departments.length} departments created.`);
 
   // ── USERS ──
   const usersData = [
-    { name: 'Vikram Patel', email: 'admin@paradigmshift.com', password: adminPw, role: 'admin', employeeId: 'ADM001', department: 'Engineering', designation: 'CTO & Admin', salary: 180000, phone: '+91 98765 10001', joiningDate: new Date('2021-01-15'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Ananya Gupta', email: 'hr@paradigmshift.com', password: adminPw, role: 'hr', employeeId: 'HR001', department: 'Human Resources', designation: 'HR Director', salary: 120000, phone: '+91 98765 10002', joiningDate: new Date('2021-06-01'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Rajesh Kumar', email: 'rajesh.kumar@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP001', department: 'Engineering', designation: 'Senior Developer', salary: 95000, phone: '+91 98765 43210', joiningDate: new Date('2023-03-15'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Priya Sharma', email: 'priya.sharma@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP002', department: 'Marketing', designation: 'Marketing Lead', salary: 85000, phone: '+91 98765 43211', joiningDate: new Date('2022-06-20'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Rohit Saxena', email: 'rohit.saxena@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP003', department: 'Engineering', designation: 'Full Stack Developer', salary: 75000, phone: '+91 98765 43212', joiningDate: new Date('2023-01-10'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Diya Sharma', email: 'diya.sharma@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP004', department: 'Engineering', designation: 'Frontend Developer', salary: 70000, phone: '+91 98765 43213', joiningDate: new Date('2023-05-30'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Arjun Reddy', email: 'arjun.reddy@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP005', department: 'R&D', designation: 'Research Analyst', salary: 72000, phone: '+91 98765 43214', joiningDate: new Date('2023-04-22'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Sneha Iyer', email: 'sneha.iyer@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP006', department: 'Human Resources', designation: 'HR Executive', salary: 55000, phone: '+91 98765 43215', joiningDate: new Date('2023-05-30'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Mahin Khan', email: 'mahin.khan@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP007', department: 'Finance', designation: 'Financial Analyst', salary: 68000, phone: '+91 98765 43216', joiningDate: new Date('2022-09-05'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Rohan Kapoor', email: 'rohan.kapoor@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP008', department: 'Sales', designation: 'Sales Manager', salary: 78000, phone: '+91 98765 43217', joiningDate: new Date('2022-08-14'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Kavita Deshmukh', email: 'kavita.deshmukh@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP009', department: 'Legal', designation: 'Legal Advisor', salary: 82000, phone: '+91 98765 43218', joiningDate: new Date('2022-07-25'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
-    { name: 'Deepika Nair', email: 'deepika.nair@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP010', department: 'Design', designation: 'UI/UX Designer', salary: 65000, phone: '+91 98765 43219', joiningDate: new Date('2023-08-01'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Vikram Patel', email: 'admin@paradigmshift.com', password: adminPw, role: 'admin', employeeId: 'ADM001', companyName: DEMO_COMPANY, department: 'Engineering', designation: 'CTO & Admin', salary: 180000, phone: '+91 98765 10001', joiningDate: new Date('2021-01-15'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Ananya Gupta', email: 'hr@paradigmshift.com', password: adminPw, role: 'hr', employeeId: 'HR001', companyName: DEMO_COMPANY, department: 'Human Resources', designation: 'HR Director', salary: 120000, phone: '+91 98765 10002', joiningDate: new Date('2021-06-01'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Rajesh Kumar', email: 'rajesh.kumar@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP001', companyName: DEMO_COMPANY, department: 'Engineering', designation: 'Senior Developer', salary: 95000, phone: '+91 98765 43210', joiningDate: new Date('2023-03-15'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Priya Sharma', email: 'priya.sharma@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP002', companyName: DEMO_COMPANY, department: 'Marketing', designation: 'Marketing Lead', salary: 85000, phone: '+91 98765 43211', joiningDate: new Date('2022-06-20'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Rohit Saxena', email: 'rohit.saxena@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP003', companyName: DEMO_COMPANY, department: 'Engineering', designation: 'Full Stack Developer', salary: 75000, phone: '+91 98765 43212', joiningDate: new Date('2023-01-10'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Diya Sharma', email: 'diya.sharma@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP004', companyName: DEMO_COMPANY, department: 'Engineering', designation: 'Frontend Developer', salary: 70000, phone: '+91 98765 43213', joiningDate: new Date('2023-05-30'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Arjun Reddy', email: 'arjun.reddy@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP005', companyName: DEMO_COMPANY, department: 'R&D', designation: 'Research Analyst', salary: 72000, phone: '+91 98765 43214', joiningDate: new Date('2023-04-22'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Sneha Iyer', email: 'sneha.iyer@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP006', companyName: DEMO_COMPANY, department: 'Human Resources', designation: 'HR Executive', salary: 55000, phone: '+91 98765 43215', joiningDate: new Date('2023-05-30'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Mahin Khan', email: 'mahin.khan@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP007', companyName: DEMO_COMPANY, department: 'Finance', designation: 'Financial Analyst', salary: 68000, phone: '+91 98765 43216', joiningDate: new Date('2022-09-05'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Rohan Kapoor', email: 'rohan.kapoor@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP008', companyName: DEMO_COMPANY, department: 'Sales', designation: 'Sales Manager', salary: 78000, phone: '+91 98765 43217', joiningDate: new Date('2022-08-14'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Kavita Deshmukh', email: 'kavita.deshmukh@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP009', companyName: DEMO_COMPANY, department: 'Legal', designation: 'Legal Advisor', salary: 82000, phone: '+91 98765 43218', joiningDate: new Date('2022-07-25'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
+    { name: 'Deepika Nair', email: 'deepika.nair@paradigmshift.com', password: hashedPw, role: 'employee', employeeId: 'EMP010', companyName: DEMO_COMPANY, department: 'Design', designation: 'UI/UX Designer', salary: 65000, phone: '+91 98765 43219', joiningDate: new Date('2023-08-01'), leaveBalances: { casual: 12, earned: 15, sick: 10, total: 37 } },
   ];
 
   const users = await User.insertMany(usersData);
