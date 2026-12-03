@@ -1,5 +1,5 @@
 {
-  "extends": "@paradigm-shift/tooling/tsconfig/nestjs",
+  "extends": "../../packages/tooling/tsconfig.nestjs.json",
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist"

@@ -1,5 +1,5 @@
 {
-  "extends": "@paradigm-shift/tooling/tsconfig/react",
+  "extends": "../tooling/tsconfig.react.json",
   "compilerOptions": {
     "noEmit": false,
     "declaration": true,
