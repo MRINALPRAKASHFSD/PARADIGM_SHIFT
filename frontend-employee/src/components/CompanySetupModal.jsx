@@ -66,35 +66,6 @@ const headerStyle = {
   textAlign: 'center', marginBottom: '24px'
 };
 
-const toggleContainerStyle = {
-  display: 'flex', background: 'rgba(255,255,255,0.03)', borderRadius: '12px',
-  padding: '6px', marginBottom: '24px'
-};
-
-const activeToggleStyle = {
-  flex: 1, padding: '10px', borderRadius: '8px', background: '#3b82f6', color: '#fff',
-  border: 'none', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s'
-};
-
-const inactiveToggleStyle = {
-  flex: 1, padding: '10px', borderRadius: '8px', background: 'transparent', color: '#94a3b8',
-  border: 'none', fontWeight: '500', cursor: 'pointer', transition: 'all 0.2s'
-};
-
-const inputGroupStyle = {
-  display: 'flex', flexDirection: 'column', gap: '8px'
-};
-
-const labelStyle = {
-  display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '600', color: '#cbd5e1'
-};
-
-const inputStyle = {
-  background: 'rgba(0,0,0,0.2)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '12px',
-  padding: '12px 16px', color: '#fff', fontSize: '15px', outline: 'none',
-  transition: 'border-color 0.2s'
-};
-
 const submitBtnStyle = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
   background: 'linear-gradient(135deg, #3b82f6 0%, #60a5fa 100%)', color: '#fff',
