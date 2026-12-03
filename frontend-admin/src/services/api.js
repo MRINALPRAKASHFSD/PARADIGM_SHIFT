@@ -1,8 +1,10 @@
 import axios from 'axios';
 
-const API_URL = window.location.hostname === 'localhost' 
-  ? 'http://localhost:5050/api' 
-  : '/api';
+const isLocal = typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+const API_URL = import.meta.env.VITE_API_URL ||
+  (isLocal ? 'http://localhost:5050/api' : '/api');
 
 const api = axios.create({
   baseURL: API_URL,
@@ -34,9 +36,9 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && !error?.config?.url?.includes('/auth/login')) {
       localStorage.removeItem('admin-auth-storage');
-      window.location.href = '/';
+      window.location.href = '/admin/';
     }
     return Promise.reject(error);
   }
