@@ -1,64 +1,91 @@
 const express = require('express');
 const Leave = require('../models/Leave');
 const User = require('../models/User');
-const { auth, authorize } = require('../middleware/auth');
+const { auth, authorize, requireCompanyContext, requireFeature } = require('../middleware/auth');
+const { isValidObjectId, isPlainObject, validateEnum, validateDate, validateNumber, isNonEmptyString } = require('../utils/validation');
+const { sanitizeErrorResponse } = require('../utils/securityPolicy');
 
 const router = express.Router();
+const LEAVE_TYPES = ['Casual Leave', 'Sick Leave', 'Vacation', 'Personal Leave', 'Maternity Leave', 'Work From Home'];
+const LEAVE_STATUSES = ['pending', 'approved', 'rejected'];
 
 // GET /api/leaves
-router.get('/', auth, async (req, res) => {
+router.get('/', auth, requireCompanyContext, requireFeature('enableLeaves'), async (req, res) => {
   try {
-    const filter = {};
+    const filter = { companyName: req.companyName };
     if (req.user.role === 'employee') filter.employee = req.user._id;
-    if (req.query.status) filter.status = req.query.status;
+    if (validateEnum(req.query.status, LEAVE_STATUSES)) filter.status = req.query.status;
 
     const leaves = await Leave.find(filter).populate('employee', 'name employeeId department').sort({ createdAt: -1 });
-    res.json({ leaves });
+    return res.json({ leaves });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// POST /api/leaves — apply for leave
-router.post('/', auth, async (req, res) => {
+// POST /api/leaves — apply for leave (SEC-009: allowlisted, forces pending, validates dates/days)
+router.post('/', auth, requireCompanyContext, requireFeature('enableLeaves'), async (req, res) => {
   try {
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request payload.' });
+    }
+    const type = validateEnum(req.body.type, LEAVE_TYPES);
+    const from = validateDate(req.body.from);
+    const to = validateDate(req.body.to);
+    const days = validateNumber(req.body.days, { min: 1, max: 365 });
+    const reason = isNonEmptyString(req.body.reason, 500) ? req.body.reason.trim() : '';
+
+    if (!type || !from || !to || days === null || to < from) {
+      return res.status(400).json({ error: 'Valid leave type, date range, and positive day count are required.' });
+    }
+
     const leave = await Leave.create({
-      ...req.body,
       employee: req.user._id,
       employeeName: req.user.name,
+      type,
+      from,
+      to,
+      days,
+      reason,
+      status: 'pending',
+      companyName: req.companyName,
     });
-    req.app.get('io').emit('DATA_UPDATED', { type: 'LEAVES' });
-    res.status(201).json({ leave });
+    if (req.app.get('io')) {
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'LEAVES' });
+    }
+    return res.status(201).json({ leave });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// PUT /api/leaves/:id/approve — admin approves
-router.put('/:id/approve', auth, authorize('admin', 'hr'), async (req, res) => {
+// PUT /api/leaves/:id/approve — admin/hr within same organization
+router.put('/:id/approve', auth, authorize('admin', 'hr'), requireCompanyContext, requireFeature('enableLeaves'), async (req, res) => {
   try {
-    const leave = await Leave.findById(req.params.id);
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid leave identifier.' });
+    }
+    const leave = await Leave.findOne({ _id: req.params.id, companyName: req.companyName });
     if (!leave) return res.status(404).json({ error: 'Leave not found.' });
     if (leave.status !== 'pending') return res.status(400).json({ error: 'Leave already processed.' });
+    if (leave.employee.toString() === req.user._id.toString()) {
+      return res.status(403).json({ error: 'Users cannot approve their own leave requests.' });
+    }
 
-    // Deduct from balance
-    const employee = await User.findById(leave.employee);
+    const employee = await User.findOne({ _id: leave.employee, companyName: req.companyName });
     if (employee) {
-      const typeKey = leave.type.toLowerCase().split(' ')[0]; // 'casual', 'sick', 'vacation' -> map to balance keys
-      const balanceMap = {
-        'casual': 'casual',
-        'sick': 'sick',
-        'vacation': 'earned', // vacation maps to earned
-        'personal': 'casual'  // personal maps to casual
-      };
-      
-      const key = balanceMap[typeKey] || 'casual';
-      if (employee.leaveBalances[key] >= leave.days) {
+      const typeKey = leave.type.toLowerCase().split(' ')[0];
+      const balanceMap = { casual: 'casual', sick: 'sick', vacation: 'earned', personal: 'casual' };
+      const key = balanceMap[typeKey];
+      if (key) {
+        if ((employee.leaveBalances[key] || 0) < leave.days) {
+          return res.status(400).json({ error: `Insufficient ${key} leave balance.` });
+        }
         employee.leaveBalances[key] -= leave.days;
-        employee.leaveBalances.total -= leave.days;
+        employee.leaveBalances.total = Math.max(0, (employee.leaveBalances.total || 0) - leave.days);
         await employee.save();
-      } else {
-        // Optional: warn or prevent? For now just allow negative or handle
       }
     }
 
@@ -66,35 +93,58 @@ router.put('/:id/approve', auth, authorize('admin', 'hr'), async (req, res) => {
     leave.approvedBy = req.user._id;
     await leave.save();
 
-    req.app.get('io').emit('DATA_UPDATED', { type: 'LEAVES' });
-    res.json({ leave });
+    if (req.app.get('io')) {
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'LEAVES' });
+    }
+    return res.json({ leave });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// PUT /api/leaves/:id/reject — admin rejects
-router.put('/:id/reject', auth, authorize('admin', 'hr'), async (req, res) => {
+// PUT /api/leaves/:id/reject — admin/hr within same organization, pending only
+router.put('/:id/reject', auth, authorize('admin', 'hr'), requireCompanyContext, requireFeature('enableLeaves'), async (req, res) => {
   try {
-    const leave = await Leave.findByIdAndUpdate(req.params.id, { status: 'rejected', approvedBy: req.user._id }, { new: true });
-    if (!leave) return res.status(404).json({ error: 'Leave not found.' });
-    req.app.get('io').emit('DATA_UPDATED', { type: 'LEAVES' });
-    res.json({ leave });
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid leave identifier.' });
+    }
+    const leave = await Leave.findOneAndUpdate(
+      { _id: req.params.id, companyName: req.companyName, status: 'pending' },
+      { status: 'rejected', approvedBy: req.user._id },
+      { new: true, runValidators: true }
+    );
+    if (!leave) return res.status(404).json({ error: 'Pending leave not found.' });
+    if (req.app.get('io')) {
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'LEAVES' });
+    }
+    return res.json({ leave });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// DELETE /api/leaves/:id — cancel own leave
-router.delete('/:id', auth, async (req, res) => {
+// DELETE /api/leaves/:id — cancel own pending leave
+router.delete('/:id', auth, requireCompanyContext, requireFeature('enableLeaves'), async (req, res) => {
   try {
-    const leave = await Leave.findOne({ _id: req.params.id, employee: req.user._id, status: 'pending' });
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid leave identifier.' });
+    }
+    const leave = await Leave.findOneAndDelete({
+      _id: req.params.id,
+      employee: req.user._id,
+      companyName: req.companyName,
+      status: 'pending',
+    });
     if (!leave) return res.status(404).json({ error: 'Leave not found or cannot be cancelled.' });
-    await Leave.findByIdAndDelete(req.params.id);
-    req.app.get('io').emit('DATA_UPDATED', { type: 'LEAVES' });
-    res.json({ message: 'Leave cancelled.' });
+    if (req.app.get('io')) {
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'LEAVES' });
+    }
+    return res.json({ message: 'Leave cancelled.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
