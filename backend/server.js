@@ -250,4 +250,7 @@ if (require.main === module) {
   });
 }
 
+app.server = server;
+app.io = io;
+
 module.exports = app;
