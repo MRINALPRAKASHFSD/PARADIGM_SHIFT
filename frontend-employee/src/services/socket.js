@@ -1,20 +1,16 @@
 import { io } from 'socket.io-client';
 
-const SOCKET_URL = window.location.hostname === 'localhost' 
-  ? 'http://localhost:5050' 
-  : '/';
+const isLocal = typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+const SOCKET_URL = isLocal ? 'http://localhost:5050' : '/';
 
 export const socket = io(SOCKET_URL, {
-  autoConnect: true,
+  autoConnect: false,
   reconnection: true,
-});
-
-socket.on('connect', () => {
-  console.log('📡 Socket connected to server');
-});
-
-socket.on('disconnect', () => {
-  console.log('📡 Socket disconnected');
+  auth: (cb) => {
+    cb({ token: localStorage.getItem('token') || '' });
+  },
 });
 
 export default socket;
