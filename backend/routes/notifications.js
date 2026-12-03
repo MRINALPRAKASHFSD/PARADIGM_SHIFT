@@ -1,6 +1,8 @@
 const express = require('express');
 const Notification = require('../models/Notification');
 const { auth } = require('../middleware/auth');
+const { isValidObjectId } = require('../utils/validation');
+const { sanitizeErrorResponse } = require('../utils/securityPolicy');
 
 const router = express.Router();
 
@@ -9,19 +11,29 @@ router.get('/', auth, async (req, res) => {
   try {
     const notifications = await Notification.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(50);
     const unreadCount = await Notification.countDocuments({ user: req.user._id, read: false });
-    res.json({ notifications, unreadCount });
+    return res.json({ notifications, unreadCount });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// PUT /api/notifications/:id/read
+// PUT /api/notifications/:id/read — strict ownership check (SEC-010)
 router.put('/:id/read', auth, async (req, res) => {
   try {
-    await Notification.findByIdAndUpdate(req.params.id, { read: true });
-    res.json({ message: 'Marked as read.' });
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid notification identifier.' });
+    }
+    const updated = await Notification.findOneAndUpdate(
+      { _id: req.params.id, user: req.user._id },
+      { read: true },
+      { new: true }
+    );
+    if (!updated) return res.status(404).json({ error: 'Notification not found.' });
+    return res.json({ message: 'Marked as read.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
@@ -29,19 +41,25 @@ router.put('/:id/read', auth, async (req, res) => {
 router.put('/read-all', auth, async (req, res) => {
   try {
     await Notification.updateMany({ user: req.user._id, read: false }, { read: true });
-    res.json({ message: 'All notifications marked as read.' });
+    return res.json({ message: 'All notifications marked as read.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
 // DELETE /api/notifications/:id
 router.delete('/:id', auth, async (req, res) => {
   try {
-    await Notification.findOneAndDelete({ _id: req.params.id, user: req.user._id });
-    res.json({ message: 'Notification deleted.' });
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid notification identifier.' });
+    }
+    const deleted = await Notification.findOneAndDelete({ _id: req.params.id, user: req.user._id });
+    if (!deleted) return res.status(404).json({ error: 'Notification not found.' });
+    return res.json({ message: 'Notification deleted.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
