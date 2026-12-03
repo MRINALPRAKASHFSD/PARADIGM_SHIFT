@@ -1,58 +1,48 @@
-# ParadigmShift (Legacy HRMS Prototype — Phase 1 Security Containment)
+# PARADIGM SHIFT
 
-> **Status Notice (Phase 1 Containment)**: PARADIGM SHIFT is an **offline legacy MERN prototype** currently undergoing controlled enterprise modernization toward a configurable **Digital Corporate Headquarters & Enterprise Operating System** (see `docs/audit/phase-00/` and `docs/audit/phase-01/`).
+> **Phase 2 Status**: The TypeScript enterprise monorepo foundation (`apps/api`, `apps/web`, `packages/*`) and PostgreSQL 16 + Prisma 7 infrastructure are now in place alongside the preserved legacy MERN prototype (`backend/`, `frontend-employee/`, `frontend-admin/`).
 >
-> **Do not deploy this legacy build to production or expose it to untrusted multi-tenant traffic.** Full architectural modernization (TypeScript, NestJS Modular Monolith, PostgreSQL + Prisma, unified React shell, private S3/R2 storage, and verified OIDC) is scheduled for Phases 2–20.
+> **Do not deploy to production yet.** Identity, authentication, multi-tenant RLS policies, and business modules are scheduled for Phase 3+.
 
----
+## Workspace Structure
 
-## Current Repository Reality
-
-| Component | Actual Implementation | Notes |
+| Surface | Stack | Purpose |
 |---|---|---|
-| **Employee Portal** | `frontend-employee/` (React 19 + Vite + JavaScript + Zustand + CSS) | Authoritative employee frontend (`vercel.json`) |
-| **Admin Console** | `frontend-admin/` (React 19 + Vite + JavaScript + Zustand + CSS) | Mounted at `/admin/` (`basename="/admin"`) |
-| **Legacy Root `src/`** | `src/` (stale prototype duplicate) | Deprecated; scheduled for retirement in Phase 2 |
-| **Backend API** | `backend/` (CommonJS Express 5 + Mongoose 9 + Socket.IO 4.8) | Flat route handlers + Phase 1 security policy/validation helpers |
-| **Database** | MongoDB (`MONGODB_URI`) | Ephemeral `MongoMemoryServer` disabled by default; requires `ALLOW_IN_MEMORY_DB=true` in dev |
+| `apps/api` | NestJS 12, TypeScript, Pino, Helmet, Swagger | Modular monolith API (`/api/v1/health/live`, `/api/v1/health/ready`, `/api/v1/system/info`) |
+| `apps/web` | React 19, TypeScript, Vite 8, React Router | Unified frontend showing live API and PostgreSQL readiness |
+| `packages/database` | Prisma 7, `@prisma/adapter-pg`, `pg` | PostgreSQL client, migrations, and least-privilege role setup |
+| `packages/config` | Zod 4 | Fail-closed runtime environment validation |
+| `packages/contracts` | Zod 4 | Shared API DTOs and error response schemas |
+| `packages/validation` | Zod 4 | Shared schema validation helpers |
+| `packages/ui` | React 19 | Reusable UI primitives |
+| `packages/tooling` | TypeScript 5.9, ESLint 10 | Shared `tsconfig` presets and flat ESLint configs |
+| `backend/`, `frontend-*` | Legacy Express 5 + Mongoose + React | Preserved Phase 1 containment build (excluded from `pnpm` workspace) |
 
----
+## Quick Start
 
-## Temporarily Disabled Legacy Features (Phase 1 Security Containment)
+1. Install dependencies with Corepack (`pnpm@10.34.9`):
+   ```bash
+   pnpm install --frozen-lockfile
+   ```
+2. Copy `.env.example` to `.env` in `packages/database/`, `apps/api/`, and `apps/web/`.
+3. Generate the Prisma client and apply migrations:
+   ```bash
+   pnpm db:generate
+   pnpm db:migrate:deploy
+   ```
+4. Run lint, typecheck, unit/integration tests, and production builds:
+   ```bash
+   pnpm check
+   ```
+5. Run the legacy Phase 1 regression suite:
+   ```bash
+   pnpm legacy:test
+   ```
 
-To eliminate critical security vulnerabilities (`SEC-001`–`SEC-019`) without introducing unauthorized dependencies:
+## Audit and Architecture Documentation
 
-- **Google OAuth (`POST /api/auth/google`)**: Temporarily disabled (`403`) pending server-side OIDC/Google ID token verification.
-- **Public Self-Registration (`POST /api/auth/register`) & Self-Service Company Join (`POST /api/auth/setup-company`)**: Temporarily disabled (`403`) pending invitation-based organization onboarding.
-- **Admin Employee Creation (`POST /api/employees`)**: Temporarily disabled (`501`) to eliminate shared default passwords (`Welcome@123`).
-- **Legacy Payroll Mutations (`POST /api/payslips`, `PUT /api/payslips/:id`)**: Temporarily disabled (`501`); `GET /api/payslips` is strictly locked to the authenticated employee's own records.
-- **Metadata-Only Document Upload (`POST /api/documents`)**: Temporarily disabled (`501`) pending private S3-compatible object storage & malware scanning.
-- **Automatic Startup Seeding**: Removed from `backend/server.js`. Explicit dev seeding requires `NODE_ENV !== 'production'` and `ALLOW_SEED=true`.
-
----
-
-## Configuration Requirements
-
-No `.env` files are committed. Before running the backend locally (once dependencies are approved and installed):
-
-- `JWT_SECRET` — **Required** (minimum 32 characters in production; server fails closed if missing).
-- `JWT_EXPIRES_IN` — Optional (defaults to `1h`).
-- `MONGODB_URI` — **Required** in production; defaults to `mongodb://127.0.0.1:27017/paradigm_shift` in development.
-- `CORS_ORIGIN` — Comma-separated explicit origin allowlist for production.
-- `ALLOW_IN_MEMORY_DB` — Set to `true` only for explicit local dev/testing without MongoDB.
-- `ALLOW_SEED` — Set to `true` only when explicitly running `backend/seed.js` in non-production.
-
----
-
-## Testing & Verification Limitations
-
-- Native Node.js (`node --test`) security and policy regression tests are located under `tests/security/` and `tests/unit/`.
-- Full Express HTTP integration tests, Vite production builds, and ESLint checks are **blocked** until dependency installation (`node_modules/`) is explicitly authorized by the repository owner (`docs/audit/phase-01/08_DEPENDENCY_APPROVAL_REQUEST.md`).
-
----
-
-## Audit & Modernization Documentation
-
-- **Phase 0 Comprehensive Engineering Audit**: `docs/audit/phase-00/29_MASTER_AUDIT_REPORT.md`
-- **Phase 1 Security Containment & Verification**: `docs/audit/phase-01/13_PHASE_01_COMPLETION_REPORT.md`
-- **Phase 2 Transition Plan**: `docs/audit/phase-01/12_PHASE_02_TRANSITION_PLAN.md`
+- Phase 0 Audit: `docs/audit/phase-00/29_MASTER_AUDIT_REPORT.md`
+- Phase 1 Security Containment: `docs/audit/phase-01/13_PHASE_01_COMPLETION_REPORT.md`
+- Phase 1.5 Runtime Verification: `docs/audit/phase-01-5/15_PHASE_01_5_COMPLETION_REPORT.md`
+- Phase 2 Enterprise Foundation: `docs/audit/phase-02/22_PHASE_02_COMPLETION_REPORT.md`
+- Multi-Tenant RLS Design: `docs/architecture/TENANCY_AND_RLS_DESIGN.md`
