@@ -2,89 +2,111 @@ const express = require('express');
 const Announcement = require('../models/Announcement');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
-const { auth, authorize } = require('../middleware/auth');
+const { auth, authorize, requireCompanyContext, requireFeature } = require('../middleware/auth');
+const { isValidObjectId, isPlainObject, isNonEmptyString, validateEnum, validateBoolean, pickAllowedFields } = require('../utils/validation');
+const { sanitizeErrorResponse } = require('../utils/securityPolicy');
 
 const router = express.Router();
+const CATEGORIES = ['General', 'HR', 'IT', 'Event', 'Policy', 'Urgent'];
+const PRIORITIES = ['low', 'medium', 'high'];
 
-// GET /api/announcements
-router.get('/', auth, async (req, res) => {
+// GET /api/announcements — organization-scoped
+router.get('/', auth, requireCompanyContext, requireFeature('enableAnnouncements'), async (req, res) => {
   try {
-    const announcements = await Announcement.find({ companyName: req.user.companyName }).sort({ pinned: -1, createdAt: -1 });
-    res.json({ announcements });
+    const announcements = await Announcement.find({ companyName: req.companyName }).sort({ pinned: -1, createdAt: -1 });
+    return res.json({ announcements });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// POST /api/announcements
-router.post('/', auth, authorize('admin', 'hr'), async (req, res) => {
+// POST /api/announcements — admin/hr within same organization
+router.post('/', auth, authorize('admin', 'hr'), requireCompanyContext, requireFeature('enableAnnouncements'), async (req, res) => {
   try {
-    const { title, content, category, priority, pinned } = req.body;
-    
+    if (!isPlainObject(req.body) || !isNonEmptyString(req.body.title, 200) || !isNonEmptyString(req.body.content, 5000)) {
+      return res.status(400).json({ error: 'Valid title and content are required.' });
+    }
+
+    const category = validateEnum(req.body.category, CATEGORIES) || 'General';
+    const priority = validateEnum(req.body.priority, PRIORITIES) || 'medium';
+    const pinned = validateBoolean(req.body.pinned) ?? false;
+
     const announcement = await Announcement.create({
-      title,
-      content,
-      category: category || 'General',
-      priority: priority || 'medium',
-      pinned: pinned || false,
-      companyName: req.user.companyName,
+      title: req.body.title.trim(),
+      content: req.body.content.trim(),
+      category,
+      priority,
+      pinned,
+      companyName: req.companyName,
       author: req.user._id,
       authorName: req.user.name,
     });
 
-    // Broadcast as Notification to all employees in the company
-    const employees = await User.find({ companyName: req.user.companyName, role: 'employee' });
-    
+    const employees = await User.find({ companyName: req.companyName, status: 'Active', role: { $in: ['employee', 'hr'] } });
     const notifications = employees.map(emp => ({
       user: emp._id,
       type: 'system',
-      title: `Announcement: ${title}`,
-      message: content,
-      companyName: req.user.companyName
-    })).filter(n => n.user);
+      title: `Announcement: ${announcement.title}`,
+      message: announcement.content,
+      companyName: req.companyName,
+    }));
 
     if (notifications.length > 0) {
       await Notification.insertMany(notifications);
     }
 
     if (req.app.get('io')) {
-      req.app.get('io').to(req.user.companyName).emit('DATA_UPDATED');
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'ANNOUNCEMENTS' });
     }
 
-    res.status(201).json({ announcement });
+    return res.status(201).json({ announcement });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// PUT /api/announcements/:id
-router.put('/:id', auth, authorize('admin', 'hr'), async (req, res) => {
+// PUT /api/announcements/:id — admin/hr within same organization
+router.put('/:id', auth, authorize('admin', 'hr'), requireCompanyContext, requireFeature('enableAnnouncements'), async (req, res) => {
   try {
-    const announcement = await Announcement.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!isValidObjectId(req.params.id) || !isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request.' });
+    }
+    const updates = pickAllowedFields(req.body, ['title', 'content', 'category', 'priority', 'pinned']);
+    const announcement = await Announcement.findOneAndUpdate(
+      { _id: req.params.id, companyName: req.companyName },
+      updates,
+      { new: true, runValidators: true }
+    );
     if (!announcement) return res.status(404).json({ error: 'Announcement not found.' });
-    
+
     if (req.app.get('io')) {
-      req.app.get('io').to(req.user.companyName).emit('DATA_UPDATED');
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'ANNOUNCEMENTS' });
     }
-    
-    res.json({ announcement });
+    return res.json({ announcement });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// DELETE /api/announcements/:id
-router.delete('/:id', auth, authorize('admin', 'hr'), async (req, res) => {
+// DELETE /api/announcements/:id — admin/hr within same organization
+router.delete('/:id', auth, authorize('admin', 'hr'), requireCompanyContext, requireFeature('enableAnnouncements'), async (req, res) => {
   try {
-    await Announcement.findByIdAndDelete(req.params.id);
-    
-    if (req.app.get('io')) {
-      req.app.get('io').to(req.user.companyName).emit('DATA_UPDATED');
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid announcement identifier.' });
     }
-    
-    res.json({ message: 'Announcement deleted.' });
+    const deleted = await Announcement.findOneAndDelete({ _id: req.params.id, companyName: req.companyName });
+    if (!deleted) return res.status(404).json({ error: 'Announcement not found.' });
+
+    if (req.app.get('io')) {
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'ANNOUNCEMENTS' });
+    }
+    return res.json({ message: 'Announcement deleted.' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 

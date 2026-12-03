@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useAuthStore } from '../store/authStore';
 import { useDataStore } from '../store/dataStore';
 import { logout as firebaseLogout } from '../config/firebase';
+import socket from '../services/socket';
 import {
   LayoutDashboard, Users, CheckSquare, Clock, Camera, FileText,
   BarChart3, Settings, LogOut, Menu, X, Bell, Sun, Moon,
@@ -69,6 +70,8 @@ const Layout = () => {
 
   const handleLogout = async () => {
     await firebaseLogout();
+    useDataStore.getState().resetStore();
+    if (socket.connected) socket.disconnect();
     clearUser();
     navigate('/login');
   };

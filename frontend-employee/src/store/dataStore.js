@@ -18,6 +18,7 @@ export const useDataStore = create(
       activities: [],
       expenses: [],
       documents: [],
+      payslips: [],
       companySettings: null,
       messages: [],
       workspaceNotes: [],
@@ -260,12 +261,28 @@ export const useDataStore = create(
         } catch {}
       },
 
+      resetStore: () => set({
+        tasks: [],
+        timeEntries: [],
+        leaves: [],
+        notifications: [],
+        activities: [],
+        expenses: [],
+        documents: [],
+        payslips: [],
+        companySettings: null,
+        messages: [],
+        workspaceNotes: [],
+        _loaded: false,
+      }),
+
       // ── computed ─────────────
       get unreadCount() { return get().notifications.filter(n => !n.read).length; },
     }),
     {
       name: 'employee-data',
-      version: 4,
+      version: 5,
+      partialize: (state) => ({ timeEntries: state.timeEntries }),
     }
   )
 );

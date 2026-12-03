@@ -39,6 +39,7 @@ export const useAuthStore = create(
       logout: () => {
         localStorage.removeItem('token');
         localStorage.removeItem('refresh_token');
+        localStorage.removeItem('employee-data');
         set({ user: null, token: null, refreshToken: null, isAuthenticated: false });
       },
     }),

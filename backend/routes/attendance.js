@@ -1,62 +1,92 @@
 const express = require('express');
 const Attendance = require('../models/Attendance');
-const { auth, authorize } = require('../middleware/auth');
+const User = require('../models/User');
+const { auth, authorize, requireCompanyContext } = require('../middleware/auth');
+const { isValidObjectId, isPlainObject, validateDate, validateEnum, pickAllowedFields } = require('../utils/validation');
+const { sanitizeErrorResponse } = require('../utils/securityPolicy');
 
 const router = express.Router();
+const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Half Day', 'On Leave', 'WFH'];
 
-// GET /api/attendance
-router.get('/', auth, async (req, res) => {
+// GET /api/attendance — organization-scoped
+router.get('/', auth, requireCompanyContext, async (req, res) => {
   try {
-    const filter = {};
+    const filter = { companyName: req.companyName };
     if (req.user.role === 'employee') filter.employee = req.user._id;
-    if (req.query.date) filter.date = new Date(req.query.date);
-    if (req.query.status) filter.status = req.query.status;
+    if (req.query.date) {
+      const d = validateDate(req.query.date);
+      if (!d) return res.status(400).json({ error: 'Invalid date filter.' });
+      filter.date = d;
+    }
+    if (validateEnum(req.query.status, ATTENDANCE_STATUSES)) filter.status = req.query.status;
     if (req.query.from && req.query.to) {
-      filter.date = { $gte: new Date(req.query.from), $lte: new Date(req.query.to) };
+      const from = validateDate(req.query.from);
+      const to = validateDate(req.query.to);
+      if (!from || !to) return res.status(400).json({ error: 'Invalid date range.' });
+      filter.date = { $gte: from, $lte: to };
     }
 
     const records = await Attendance.find(filter).populate('employee', 'name employeeId department').sort({ date: -1 });
-    res.json({ attendance: records });
+    return res.json({ attendance: records });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// POST /api/attendance — mark (admin/hr)
-router.post('/', auth, authorize('admin', 'hr'), async (req, res) => {
+// POST /api/attendance — mark (admin/hr within same organization)
+router.post('/', auth, authorize('admin', 'hr'), requireCompanyContext, async (req, res) => {
   try {
-    const record = await Attendance.create(req.body);
-    res.status(201).json({ attendance: record });
+    if (!isPlainObject(req.body) || !isValidObjectId(req.body.employee)) {
+      return res.status(400).json({ error: 'Valid employee ID is required.' });
+    }
+    const target = await User.findOne({ _id: req.body.employee, companyName: req.companyName });
+    if (!target) return res.status(404).json({ error: 'Employee not found in your organization.' });
+
+    const date = validateDate(req.body.date);
+    if (!date) return res.status(400).json({ error: 'Valid date is required.' });
+
+    const allowed = pickAllowedFields(req.body, ['checkIn', 'checkOut', 'status', 'hoursWorked']);
+    const record = await Attendance.create({
+      ...allowed,
+      employee: target._id,
+      employeeName: target.name,
+      date,
+      companyName: req.companyName,
+    });
+    return res.status(201).json({ attendance: record });
   } catch (err) {
     if (err.code === 11000) return res.status(400).json({ error: 'Attendance already marked for this date.' });
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// GET /api/attendance/today — get status for logged in employee
-router.get('/today', auth, async (req, res) => {
+// GET /api/attendance/today — logged in employee
+router.get('/today', auth, requireCompanyContext, async (req, res) => {
   try {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
-    
+
     const record = await Attendance.findOne({
       employee: req.user._id,
-      date: today
+      companyName: req.companyName,
+      date: today,
     });
-    
-    res.json({ attendance: record });
+    return res.json({ attendance: record });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
 // POST /api/attendance/clock-in
-router.post('/clock-in', auth, async (req, res) => {
+router.post('/clock-in', auth, requireCompanyContext, async (req, res) => {
   try {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const now = new Date();
-    const checkInTime = now.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
+    const checkInTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
     const existing = await Attendance.findOne({ employee: req.user._id, date: today });
     if (existing) return res.status(400).json({ error: 'Already clocked in today.' });
@@ -67,54 +97,68 @@ router.post('/clock-in', auth, async (req, res) => {
       date: today,
       checkIn: checkInTime,
       status: 'Present',
-      companyName: req.user.companyName || 'Paradigm Shift Inc.'
+      companyName: req.companyName,
     });
 
-    req.app.get('io').emit('DATA_UPDATED', { type: 'ATTENDANCE' });
-    res.status(201).json({ attendance: record });
+    if (req.app.get('io')) {
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'ATTENDANCE' });
+    }
+    return res.status(201).json({ attendance: record });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (err.code === 11000) return res.status(400).json({ error: 'Already clocked in today.' });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
 // POST /api/attendance/clock-out
-router.post('/clock-out', auth, async (req, res) => {
+router.post('/clock-out', auth, requireCompanyContext, async (req, res) => {
   try {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const now = new Date();
-    const checkOutTime = now.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
+    const checkOutTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-    const record = await Attendance.findOne({ employee: req.user._id, date: today });
+    const record = await Attendance.findOne({ employee: req.user._id, companyName: req.companyName, date: today });
     if (!record) return res.status(404).json({ error: 'No clock-in record found for today.' });
     if (record.checkOut) return res.status(400).json({ error: 'Already clocked out today.' });
 
     record.checkOut = checkOutTime;
-    
-    // Calculate hours worked
     if (record.checkIn) {
       const [inH, inM] = record.checkIn.split(':').map(Number);
       const [outH, outM] = checkOutTime.split(':').map(Number);
-      const diffMinutes = (outH * 60 + outM) - (inH * 60 + inM);
+      const diffMinutes = Math.max(0, (outH * 60 + outM) - (inH * 60 + inM));
       record.hoursWorked = parseFloat((diffMinutes / 60).toFixed(2));
     }
 
     await record.save();
-    req.app.get('io').emit('DATA_UPDATED', { type: 'ATTENDANCE' });
-    res.json({ attendance: record });
+    if (req.app.get('io')) {
+      req.app.get('io').to(req.companyName).emit('DATA_UPDATED', { type: 'ATTENDANCE' });
+    }
+    return res.json({ attendance: record });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// PUT /api/attendance/:id
-router.put('/:id', auth, authorize('admin', 'hr'), async (req, res) => {
+// PUT /api/attendance/:id — admin/hr within same organization
+router.put('/:id', auth, authorize('admin', 'hr'), requireCompanyContext, async (req, res) => {
   try {
-    const record = await Attendance.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    if (!isValidObjectId(req.params.id) || !isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request.' });
+    }
+    const updates = pickAllowedFields(req.body, ['checkIn', 'checkOut', 'status', 'hoursWorked']);
+    const record = await Attendance.findOneAndUpdate(
+      { _id: req.params.id, companyName: req.companyName },
+      updates,
+      { new: true, runValidators: true }
+    );
     if (!record) return res.status(404).json({ error: 'Record not found.' });
-    res.json({ attendance: record });
+    return res.json({ attendance: record });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 

@@ -1,166 +1,112 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
-const crypto = require('crypto');
 const User = require('../models/User');
 const { auth } = require('../middleware/auth');
+const { validateEmail, validatePassword, isPlainObject } = require('../utils/validation');
+const { sanitizeProfileUpdate, requireTrustedCompanyName, sanitizeErrorResponse } = require('../utils/securityPolicy');
+const { getBoundedJwtExpiresIn } = require('../utils/startupConfig');
 
 const router = express.Router();
 
 const signToken = (id) =>
-  jwt.sign({ id: id.toString() }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
+  jwt.sign({ id: id.toString() }, process.env.JWT_SECRET, {
+    algorithm: 'HS256',
+    expiresIn: getBoundedJwtExpiresIn(process.env),
+  });
 
-// POST /api/auth/register
-router.post('/register', async (req, res) => {
-  try {
-    const { name, email, password, role, companyName } = req.body;
-    const existing = await User.findOne({ email });
-    if (existing) return res.status(400).json({ error: 'Email already registered.' });
-
-    const lastUser = await User.findOne({ employeeId: /^EMP/ }).sort({ createdAt: -1 });
-    let nextNum = 1;
-    if (lastUser && lastUser.employeeId) {
-      const num = parseInt(lastUser.employeeId.replace('EMP', ''), 10);
-      if (!isNaN(num)) nextNum = num + 1;
-    }
-    const employeeId = `EMP${String(nextNum).padStart(3, '0')}`;
-
-    const user = await User.create({ 
-      name, 
-      email, 
-      password, 
-      role: role || 'employee', 
-      employeeId,
-      companyName: companyName || ''
-    });
-    const token = signToken(user._id);
-
-    if (req.app.get('io')) {
-      req.app.get('io').emit('DATA_UPDATED', { type: 'NEW_USER', user: user.toJSON() });
-    }
-
-    res.status(201).json({ token, user: user.toJSON() });
-  } catch (err) {
-    console.error('[AUTH_REGISTER_ERROR]', err.message);
-    res.status(500).json({ error: err.message });
-  }
+// POST /api/auth/register — Disabled in Phase 1 containment (SEC-002)
+router.post('/register', (req, res) => {
+  return res.status(403).json({
+    error: 'Public self-registration is temporarily disabled pending invitation-based organization onboarding.',
+  });
 });
 
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request payload.' });
+    }
+    const email = validateEmail(req.body.email);
+    const password = validatePassword(req.body.password, 1, 128);
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Valid email and password strings are required.' });
+    }
 
     const user = await User.findOne({ email }).select('+password');
-    if (!user || !(await user.comparePassword(password))) {
-      return res.status(401).json({ error: 'Invalid email or password.' });
+    if (!user || user.status !== 'Active' || !(await user.comparePassword(password))) {
+      return res.status(401).json({ error: 'Invalid credentials or account inactive.' });
     }
 
     const token = signToken(user._id);
-    res.json({ token, user: user.toJSON() });
+    return res.json({ token, user: user.toJSON() });
   } catch (err) {
     console.error('[AUTH_LOGIN_ERROR]', err.message);
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// POST /api/auth/google
-router.post('/google', async (req, res) => {
-  try {
-    const { email, name, photoURL } = req.body;
-    if (!email) return res.status(400).json({ error: 'Google email is required.' });
-
-    let user = await User.findOne({ email });
-
-    // If no user exists, auto-register them
-    if (!user) {
-      const lastUser = await User.findOne({ employeeId: /^EMP/ }).sort({ createdAt: -1 });
-      let nextNum = 1;
-      if (lastUser && lastUser.employeeId) {
-        const num = parseInt(lastUser.employeeId.replace('EMP', ''), 10);
-        if (!isNaN(num)) nextNum = num + 1;
-      }
-      const employeeId = `EMP${String(nextNum).padStart(3, '0')}`;
-      const randomPassword = crypto.randomBytes(16).toString('hex');
-      
-      user = await User.create({
-        name: name || 'Google User',
-        email,
-        password: randomPassword,
-        role: 'employee',
-        employeeId,
-        avatar: photoURL || '',
-      });
-
-      if (req.app.get('io')) {
-        req.app.get('io').emit('DATA_UPDATED', { type: 'NEW_USER', user: user.toJSON() });
-      }
-    }
-
-    const token = signToken(user._id);
-    res.json({ token, user: user.toJSON() });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// POST /api/auth/google — Disabled in Phase 1 containment (SEC-001)
+router.post('/google', (req, res) => {
+  return res.status(403).json({
+    error: 'Google authentication is temporarily unavailable pending server-side identity token verification.',
+  });
 });
 
-// POST /api/auth/setup-company
-router.post('/setup-company', auth, async (req, res) => {
-  try {
-    const { companyName } = req.body;
-    if (!companyName) return res.status(400).json({ error: 'Company Name is required.' });
-
-    const user = await User.findById(req.user._id);
-    if (!user) return res.status(404).json({ error: 'User not found in database. Please log out and back in.' });
-    if (user.companyName) return res.status(400).json({ error: 'You are already in a company.' });
-
-    user.companyName = companyName;
-    await user.save();
-
-    if (req.app.get('io')) {
-      req.app.get('io').emit('DATA_UPDATED', { type: 'COMPANY_JOIN' });
-    }
-
-    res.json({ user: user.toJSON() });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// POST /api/auth/setup-company — Disabled in Phase 1 containment (SEC-008)
+router.post('/setup-company', auth, (req, res) => {
+  return res.status(403).json({
+    error: 'Self-service organization joining is temporarily disabled pending verified invitations.',
+  });
 });
 
 // GET /api/auth/me
 router.get('/me', auth, async (req, res) => {
-  res.json({ user: req.user });
+  return res.json({ user: req.user.toJSON() });
 });
 
 // PUT /api/auth/me
 router.put('/me', auth, async (req, res) => {
   try {
-    const updates = req.body;
-    
-    // Disallow updating restricted fields
-    const restrictedFields = ['role', 'employeeId', 'department', 'designation', 'salary', 'joiningDate', 'status', 'companyName'];
-    restrictedFields.forEach(field => {
-      delete updates[field];
+    if (!isPlainObject(req.body)) {
+      return res.status(400).json({ error: 'Invalid request payload.' });
+    }
+
+    // Password change requires verified currentPassword (SEC-018)
+    if (req.body.password !== undefined) {
+      const currentPassword = validatePassword(req.body.currentPassword, 1, 128);
+      const newPassword = validatePassword(req.body.password, 8, 128);
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({
+          error: 'Current password and a new password (8-128 characters) are required.',
+        });
+      }
+      const userWithPw = await User.findById(req.user._id).select('+password');
+      if (!userWithPw || !(await userWithPw.comparePassword(currentPassword))) {
+        return res.status(401).json({ error: 'Current password is incorrect.' });
+      }
+      userWithPw.password = newPassword;
+      await userWithPw.save();
+    }
+
+    // Strict explicit field allowlist (blocks role, companyName, leaveBalances, salary, email)
+    const updates = sanitizeProfileUpdate(req.body);
+    const user = await User.findByIdAndUpdate(req.user._id, updates, {
+      new: true,
+      runValidators: true,
     });
 
-    // Special logic for password if provided
-    if (updates.password) {
-      if (updates.password.length < 6) return res.status(400).json({ error: 'Password too short' });
-      const userToUpdate = await User.findById(req.user._id);
-      userToUpdate.password = updates.password;
-      await userToUpdate.save();
-      delete updates.password;
+    const companyName = requireTrustedCompanyName(user);
+    if (req.app.get('io') && companyName) {
+      req.app.get('io').to(companyName).emit('DATA_UPDATED', { type: 'PROFILE' });
     }
 
-    const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true, runValidators: true });
-    
-    if (req.app.get('io') && user.companyName) {
-      req.app.get('io').to(user.companyName).emit('DATA_UPDATED');
-    }
-
-    res.json({ user: user.toJSON() });
+    return res.json({ user: user.toJSON() });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('[AUTH_UPDATE_ME_ERROR]', err.message);
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 

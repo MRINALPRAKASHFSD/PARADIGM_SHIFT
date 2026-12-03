@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Users, Search, Mail, Phone, MapPin, Briefcase, Star, X, MessageSquare, ChevronRight, ArrowRight } from 'lucide-react';
-import axios from 'axios';
-import { io } from 'socket.io-client';
+import api from '../services/api';
+import socket from '../services/socket';
 import './Teams.css';
 
 const Teams = () => {
@@ -18,13 +18,13 @@ const Teams = () => {
   const fetchData = async () => {
     try {
       const [deptRes, empRes] = await Promise.all([
-        axios.get('/api/departments'),
-        axios.get('/api/employees')
+        api.get('/departments'),
+        api.get('/employees'),
       ]);
       setTeams(deptRes.data.departments || []);
       setMembers(empRes.data.employees || []);
     } catch (error) {
-      console.error("Error fetching teams data:", error);
+      console.error('Error fetching teams data:', error);
     } finally {
       setLoading(false);
     }
@@ -32,9 +32,10 @@ const Teams = () => {
 
   useEffect(() => {
     fetchData();
-    const socket = io(import.meta.env.VITE_API_URL || 'http://localhost:5050');
     socket.on('DATA_UPDATED', fetchData);
-    return () => socket.disconnect();
+    return () => {
+      socket.off('DATA_UPDATED', fetchData);
+    };
   }, []);
 
   const filteredTeams = teams.filter(t => 

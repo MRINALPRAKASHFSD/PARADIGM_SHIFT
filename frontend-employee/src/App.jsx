@@ -55,30 +55,35 @@ function App() {
       pollingId = null;
     };
 
-    if (isAuthenticated) {
-      // Connect to unified company room
-      if (useAuthStore.getState().user?.companyName) {
-        socket.emit('joinCompanyRoom', useAuthStore.getState().user.companyName);
+    const handleConnect = () => {
+      stopPolling();
+      const companyName = useAuthStore.getState().user?.companyName;
+      if (companyName) {
+        socket.emit('joinCompanyRoom', companyName);
       }
+    };
 
-      // Listen for data updates from the server
-      socket.on('DATA_UPDATED', (data) => {
-        console.log('📡 [REAL-TIME] Data update received:', data);
-        fetchAll(true); // Force refresh regardless of _loaded state
+    if (isAuthenticated) {
+      socket.connect();
+
+      socket.on('DATA_UPDATED', () => {
+        fetchAll(true);
       });
 
       socket.on('newMessage', (msg) => {
         useDataStore.getState().addMessage(msg);
       });
 
-      socket.on('connect', stopPolling);
+      socket.on('connect', handleConnect);
       socket.on('disconnect', startPolling);
       if (!socket.connected) startPolling();
+    } else if (socket.connected) {
+      socket.disconnect();
     }
     return () => {
       socket.off('DATA_UPDATED');
       socket.off('newMessage');
-      socket.off('connect', stopPolling);
+      socket.off('connect', handleConnect);
       socket.off('disconnect', startPolling);
       stopPolling();
     };
@@ -88,7 +93,7 @@ function App() {
     <Router>
       <Toaster position="top-right" reverseOrder={false} />
       {isAuthenticated && <CompanySetupModal />}
-      <ReminderEngine />
+      {isAuthenticated && <ReminderEngine />}
       <Routes>
         {/* Public routes */}
         <Route 
@@ -111,9 +116,13 @@ function App() {
               : <Register />
           } 
         />
-        <Route 
-          path="/profile-setup" 
-          element={<ProfileSetup />} 
+        <Route
+          path="/profile-setup"
+          element={
+            isAuthenticated
+              ? <ProfileSetup />
+              : <Navigate to="/login" replace />
+          }
         />
 
         {/* Protected routes inside Layout shell */}

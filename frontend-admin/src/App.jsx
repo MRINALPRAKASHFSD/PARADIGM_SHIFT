@@ -23,32 +23,45 @@ import './App.css';
 
 function ProtectedRoute({ children }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  return isAuthenticated ? children : <Navigate to="/" replace />;
+  const role = useAuthStore((s) => s.user?.role);
+  const isAllowed = isAuthenticated && (role === 'admin' || role === 'hr');
+  return isAllowed ? children : <Navigate to="/" replace />;
 }
 
 function App() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const user = useAuthStore((s) => s.user);
+  const isAuthorizedAdmin = isAuthenticated && (user?.role === 'admin' || user?.role === 'hr');
   const fetchAll = useDataStore((s) => s.fetchAll);
 
   useEffect(() => {
-    if (isAuthenticated) {
+    const handleConnect = () => {
+      const companyName = useAuthStore.getState().user?.companyName;
+      if (companyName) {
+        socket.emit('joinCompanyRoom', companyName);
+      }
+    };
+
+    if (isAuthorizedAdmin) {
       fetchAll();
-      
-      // Listen for global data updates
-      socket.on('DATA_UPDATED', (data) => {
-        console.log('📡 [ADMIN REAL-TIME] Data update received:', data);
-        fetchAll(true); // Force re-fetch all data
+      socket.connect();
+      socket.on('connect', handleConnect);
+      socket.on('DATA_UPDATED', () => {
+        fetchAll(true);
       });
+    } else if (socket.connected) {
+      socket.disconnect();
     }
     return () => {
+      socket.off('connect', handleConnect);
       socket.off('DATA_UPDATED');
     };
-  }, [isAuthenticated, fetchAll]);
+  }, [isAuthorizedAdmin, fetchAll]);
 
   return (
-    <Router>
+    <Router basename="/admin">
       <div className="app">
-        {!isAuthenticated ? (
+        {!isAuthorizedAdmin ? (
           <Routes>
             <Route path="/" element={<Login />} />
             <Route path="*" element={<Navigate to="/" replace />} />

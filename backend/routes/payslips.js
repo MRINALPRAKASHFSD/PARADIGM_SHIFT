@@ -1,42 +1,43 @@
 const express = require('express');
 const Payslip = require('../models/Payslip');
-const { auth, authorize } = require('../middleware/auth');
+const { auth, authorize, requireCompanyContext, requireFeature } = require('../middleware/auth');
+const { buildPayslipQueryFilter, sanitizeErrorResponse } = require('../utils/securityPolicy');
 
 const router = express.Router();
 
-// GET /api/payslips
-router.get('/', auth, async (req, res) => {
+// GET /api/payslips — strict ownership for employees; org-scoped for admin/hr (SEC-004)
+router.get('/', auth, requireCompanyContext, requireFeature('enablePayroll'), async (req, res) => {
   try {
-    const filter = {};
-    if (req.user.role === 'employee') filter.employee = req.user._id;
-    if (req.query.employee) filter.employee = req.query.employee;
+    const filter = buildPayslipQueryFilter(req.user, req.query.employee);
+    if (!filter) {
+      return res.status(403).json({ error: 'Access denied.' });
+    }
+    if (filter.invalidEmployeeId) {
+      return res.status(400).json({ error: 'Invalid employee filter.' });
+    }
 
-    const payslips = await Payslip.find(filter).populate('employee', 'name employeeId department').sort({ date: -1 });
-    res.json({ payslips });
+    const payslips = await Payslip.find(filter)
+      .populate('employee', 'name employeeId department')
+      .sort({ date: -1 });
+    return res.json({ payslips });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 
-// POST /api/payslips — generate (admin only)
-router.post('/', auth, authorize('admin', 'hr'), async (req, res) => {
-  try {
-    const payslip = await Payslip.create(req.body);
-    res.status(201).json({ payslip });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// POST /api/payslips — Disabled in Phase 1 containment (unvalidated financial creation)
+router.post('/', auth, authorize('admin', 'hr'), requireCompanyContext, (req, res) => {
+  return res.status(501).json({
+    error: 'Legacy payroll mutations are temporarily disabled pending enterprise payroll engine implementation.',
+  });
 });
 
-// PUT /api/payslips/:id
-router.put('/:id', auth, authorize('admin', 'hr'), async (req, res) => {
-  try {
-    const payslip = await Payslip.findByIdAndUpdate(req.params.id, req.body, { new: true });
-    if (!payslip) return res.status(404).json({ error: 'Payslip not found.' });
-    res.json({ payslip });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// PUT /api/payslips/:id — Disabled in Phase 1 containment
+router.put('/:id', auth, authorize('admin', 'hr'), requireCompanyContext, (req, res) => {
+  return res.status(501).json({
+    error: 'Legacy payroll mutations are temporarily disabled pending enterprise payroll engine implementation.',
+  });
 });
 
 module.exports = router;

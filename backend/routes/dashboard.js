@@ -5,14 +5,15 @@ const Expense = require('../models/Expense');
 const Task = require('../models/Task');
 const Attendance = require('../models/Attendance');
 const Document = require('../models/Document');
-const { auth } = require('../middleware/auth');
+const { auth, authorize, requireCompanyContext } = require('../middleware/auth');
+const { sanitizeErrorResponse } = require('../utils/securityPolicy');
 
 const router = express.Router();
 
-// GET /api/dashboard/stats — aggregated stats for admin dashboard
-router.get('/stats', auth, async (req, res) => {
+// GET /api/dashboard/stats — aggregated stats for admin/hr dashboard only (SEC-010)
+router.get('/stats', auth, authorize('admin', 'hr'), requireCompanyContext, async (req, res) => {
   try {
-    const companyFilter = { companyName: req.user.companyName };
+    const companyFilter = { companyName: req.companyName };
     const [
       totalEmployees,
       activeEmployees,
@@ -33,16 +34,16 @@ router.get('/stats', auth, async (req, res) => {
       Task.countDocuments({ status: 'completed', ...companyFilter }),
     ]);
 
-    // Today's attendance
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const presentToday = await Attendance.countDocuments({ date: { $gte: todayStart }, status: 'Present', ...companyFilter });
 
-    // Total payroll
-    const payrollAgg = await User.aggregate([{ $match: { role: 'employee', ...companyFilter } }, { $group: { _id: null, total: { $sum: '$salary' } } }]);
+    const payrollAgg = await User.aggregate([
+      { $match: { role: 'employee', ...companyFilter } },
+      { $group: { _id: null, total: { $sum: '$salary' } } },
+    ]);
     const totalPayroll = payrollAgg[0]?.total || 0;
 
-    // Expense totals
     const expenseAgg = await Expense.aggregate([
       { $match: companyFilter },
       { $group: { _id: '$status', total: { $sum: '$amount' } } },
@@ -50,7 +51,7 @@ router.get('/stats', auth, async (req, res) => {
     const expenseTotals = {};
     expenseAgg.forEach(e => { expenseTotals[e._id] = e.total; });
 
-    res.json({
+    return res.json({
       totalEmployees,
       activeEmployees,
       pendingLeaves,
@@ -64,7 +65,8 @@ router.get('/stats', auth, async (req, res) => {
       expenseTotals,
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const safe = sanitizeErrorResponse(err);
+    return res.status(safe.status).json(safe.body);
   }
 });
 

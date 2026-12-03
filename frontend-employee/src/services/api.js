@@ -58,30 +58,13 @@ api.interceptors.request.use(
 
 api.interceptors.response.use(
   (response) => response,
-  async (error) => {
-    const originalRequest = error?.config || {};
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true;
-      const refreshToken = localStorage.getItem('refresh_token');
-
-      if (refreshToken) {
-        try {
-          const { data } = await axios.post(`${API_URL}/auth/refresh`, { refreshToken });
-          if (data?.token) {
-            updateStoredToken(data.token);
-            if (data.refreshToken) localStorage.setItem('refresh_token', data.refreshToken);
-            originalRequest.headers = originalRequest.headers || {};
-            originalRequest.headers.Authorization = 'Bearer ' + data.token;
-            return api(originalRequest);
-          }
-        } catch {
-          // refresh failed; enforce logout below
-        }
-      }
-
+  (error) => {
+    const requestUrl = error?.config?.url || '';
+    if (error.response?.status === 401 && !requestUrl.includes('/auth/login')) {
       localStorage.removeItem('token');
       localStorage.removeItem('refresh_token');
       localStorage.removeItem('auth-storage');
+      localStorage.removeItem('employee-data');
       window.location.href = '/login';
     }
     return Promise.reject(error);
